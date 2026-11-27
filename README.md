@@ -9,6 +9,8 @@ An Express service that checks Google Calendar every minute. It picks up meeting
 
 ## Setup
 
+Node.js 22 or newer is required. With `nvm`, run `nvm use` from this directory.
+
 ```bash
 cp .env.example .env
 npm install
