@@ -42,6 +42,7 @@ function createCallStatusService({
       createdAt: clock(),
       callSid: null,
       answered: false,
+      confirmed: false,
       fallbackSending: false,
       fallbackSent: false
     });
@@ -57,6 +58,33 @@ function createCallStatusService({
     contexts.delete(id);
   }
 
+  async function sendFallback(context, status) {
+    if (context.fallbackSent || context.fallbackSending) return;
+
+    context.fallbackSending = true;
+    const message = renderTemplate(whatsappMessageTemplate, {
+      mentor: context.mentorName,
+      mentor_email: context.mentorEmail,
+      class: context.classTitle,
+      start_time: formatStartTime(context.startTime, timeZone),
+      meet_link: context.meetLink,
+      call_status: status
+    });
+
+    try {
+      const result = await periskope.sendGroupMessage(message);
+      context.fallbackSent = true;
+      logger.info("Missed-call WhatsApp message queued", {
+        callSid: context.callSid,
+        calendarEventId: context.calendarEventId,
+        periskopeMessageId: result.unique_id || null
+      });
+    } catch (error) {
+      context.fallbackSending = false;
+      throw error;
+    }
+  }
+
   async function handleStatus({ contextId, callSid, status }) {
     prune();
     const context = contexts.get(contextId);
@@ -66,47 +94,58 @@ function createCallStatusService({
     }
 
     context.callSid = callSid || context.callSid;
-    if (status === "in-progress" || status === "completed") {
+    if (status === "in-progress") {
       context.answered = true;
     }
 
-    if (
-      NOT_ANSWERED_STATUSES.has(status) &&
-      !context.fallbackSent &&
-      !context.fallbackSending
-    ) {
-      context.fallbackSending = true;
-      const message = renderTemplate(whatsappMessageTemplate, {
-        mentor: context.mentorName,
-        mentor_email: context.mentorEmail,
-        class: context.classTitle,
-        start_time: formatStartTime(context.startTime, timeZone),
-        meet_link: context.meetLink,
-        call_status: status
-      });
-
-      try {
-        const result = await periskope.sendGroupMessage(message);
-        context.fallbackSent = true;
-        logger.info("Missed-call WhatsApp message queued", {
-          callSid: context.callSid,
-          calendarEventId: context.calendarEventId,
-          periskopeMessageId: result.unique_id || null
-        });
-      } catch (error) {
-        context.fallbackSending = false;
-        throw error;
-      }
+    if (NOT_ANSWERED_STATUSES.has(status)) {
+      await sendFallback(context, status);
+    } else if (status === "completed" && !context.confirmed) {
+      await sendFallback(context, "no-confirmation");
     }
 
     return {
       found: true,
       answered: context.answered,
+      confirmed: context.confirmed,
       fallbackSent: context.fallbackSent
     };
   }
 
-  return { registerUpcomingCall, attachCallSid, cancel, handleStatus };
+  async function handleConfirmation({ contextId, callSid, digits }) {
+    prune();
+    const context = contexts.get(contextId);
+    if (!context) {
+      logger.error("Twilio confirmation context not found", { callSid });
+      return { found: false, confirmed: false, fallbackSent: false };
+    }
+
+    context.callSid = callSid || context.callSid;
+    context.answered = true;
+    if (digits === "1") {
+      context.confirmed = true;
+      logger.info("Mentor acknowledged reminder call", {
+        callSid: context.callSid,
+        calendarEventId: context.calendarEventId
+      });
+    } else {
+      await sendFallback(context, "no-confirmation");
+    }
+
+    return {
+      found: true,
+      confirmed: context.confirmed,
+      fallbackSent: context.fallbackSent
+    };
+  }
+
+  return {
+    registerUpcomingCall,
+    attachCallSid,
+    cancel,
+    handleStatus,
+    handleConfirmation
+  };
 }
 
 module.exports = {

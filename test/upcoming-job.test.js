@@ -57,7 +57,8 @@ test("calls a mentor for a meeting in the configured future minute", async () =>
       phoneNumber: "+919876543210",
       options: {
         message: "Hello Riya Mentor. Your Physics Class starts in 10 minutes.",
-        contextId: "context-1"
+        contextId: "context-1",
+        requireConfirmation: true
       }
     }
   ]);

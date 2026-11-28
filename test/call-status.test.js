@@ -46,10 +46,15 @@ test("sends one WhatsApp fallback when an upcoming call is not answered", async 
   assert.match(messages[0], /no-answer/);
 });
 
-test("does not send WhatsApp when the call was answered", async () => {
+test("does not send WhatsApp when the mentor presses 1", async () => {
   const { service, contextId, messages } = createHarness();
 
   await service.handleStatus({ contextId, callSid: "CA123", status: "in-progress" });
+  const confirmation = await service.handleConfirmation({
+    contextId,
+    callSid: "CA123",
+    digits: "1"
+  });
   const result = await service.handleStatus({
     contextId,
     callSid: "CA123",
@@ -57,7 +62,38 @@ test("does not send WhatsApp when the call was answered", async () => {
   });
 
   assert.equal(result.answered, true);
+  assert.equal(confirmation.confirmed, true);
   assert.equal(result.fallbackSent, false);
   assert.deepEqual(messages, []);
 });
+
+test("sends WhatsApp when an answered call gets no keypress", async () => {
+  const { service, contextId, messages } = createHarness();
+
+  const result = await service.handleConfirmation({
+    contextId,
+    callSid: "CA123",
+    digits: ""
+  });
+
+  assert.equal(result.confirmed, false);
+  assert.equal(result.fallbackSent, true);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /no-confirmation/);
+});
+
+test("treats a completed call without confirmation as missed", async () => {
+  const { service, contextId, messages } = createHarness();
+
+  const result = await service.handleStatus({
+    contextId,
+    callSid: "CA123",
+    status: "completed"
+  });
+
+  assert.equal(result.confirmed, false);
+  assert.equal(result.fallbackSent, true);
+  assert.equal(messages.length, 1);
+});
+
 

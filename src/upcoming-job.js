@@ -91,7 +91,11 @@ function createUpcomingMeetingJob({
           minutes: minutesAhead,
           start_time: meeting.startTime
         });
-        const call = await caller.call(phoneNumber, { message, contextId });
+        const call = await caller.call(phoneNumber, {
+          message,
+          contextId,
+          requireConfirmation: true
+        });
         callStatus.attachCallSid(contextId, call.sid);
         deduper.add(dedupeKey);
         summary.called += 1;

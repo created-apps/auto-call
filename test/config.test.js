@@ -29,6 +29,7 @@ test("loads Google Calendar OAuth credentials without a service-account file", (
   });
   assert.equal(config.callDelayMinutes, 8);
   assert.equal(config.upcomingCallMinutes, 10);
+  assert.equal(config.callConfirmationTimeoutSeconds, 7);
   assert.deepEqual(
     [...config.upcomingMentorEmails],
     ["mentor@example.com", "second@example.com"]

@@ -63,7 +63,9 @@ function buildService(config) {
     authToken: config.twilioAuthToken,
     from: config.twilioPhoneNumber,
     message: config.callMessage,
-    publicBaseUrl: config.publicBaseUrl
+    publicBaseUrl: config.publicBaseUrl,
+    confirmationPrompt: config.callConfirmationPrompt,
+    confirmationTimeoutSeconds: config.callConfirmationTimeoutSeconds
   });
   const dedupeTtlMs = config.callDedupeMinutes * 60_000;
   const checkMeetings = createMeetingCheckJob({
@@ -115,6 +117,35 @@ function createApp(state, { config, callStatus, logger, validateRequest = twilio
     } catch (error) {
       logger.error("Twilio call-status webhook failed", { error: error.message });
       return response.status(500).json({ error: "Call-status processing failed" });
+    }
+  });
+  app.post("/api/twilio/call-confirmation", async (request, response) => {
+    const signature = request.get("X-Twilio-Signature") || "";
+    const webhookUrl = new URL(request.originalUrl, config.publicBaseUrl).toString();
+    if (!validateRequest(config.twilioAuthToken, signature, webhookUrl, request.body)) {
+      return response.status(403).json({ error: "Invalid Twilio signature" });
+    }
+
+    try {
+      const result = await callStatus.handleConfirmation({
+        contextId: request.query.context,
+        callSid: request.body.CallSid,
+        digits: request.body.Digits || ""
+      });
+      const twimlResponse = new twilio.twiml.VoiceResponse();
+      if (result.confirmed) {
+        twimlResponse.say(
+          { voice: "alice", language: "en-US" },
+          "Thank you. Your response has been recorded."
+        );
+      }
+      twimlResponse.hangup();
+      return response.type("text/xml").send(twimlResponse.toString());
+    } catch (error) {
+      logger.error("Twilio call-confirmation webhook failed", {
+        error: error.message
+      });
+      return response.status(500).json({ error: "Call-confirmation processing failed" });
     }
   });
   return app;

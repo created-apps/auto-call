@@ -7,7 +7,7 @@ An Express service that checks Google Calendar every minute. It picks up meeting
 3. Looks up `users.phone_number` in Supabase using `mentor_email`.
 4. Starts a Twilio voice call.
 
-It also checks the calendar `UPCOMING_CALL_MINUTES` ahead and immediately places a pre-class reminder call with `UPCOMING_CALL_MESSAGE`. This pre-meeting call is restricted to the comma-separated `UPCOMING_MENTOR_EMAILS` allowlist, and the mentor must also exist in the configured Supabase `users` table with a `phone_number`. If Twilio reports `busy`, `no-answer`, `failed`, or `canceled`, the service sends `WHATSAPP_MISSED_CALL_MESSAGE` to `PERISKOPE_GROUP_ID` through Periskope.
+It also checks the calendar `UPCOMING_CALL_MINUTES` ahead and immediately places a pre-class reminder call with `UPCOMING_CALL_MESSAGE`. This pre-meeting call is restricted to the comma-separated `UPCOMING_MENTOR_EMAILS` allowlist, and the mentor must also exist in the configured Supabase `users` table with a `phone_number`. The mentor must press `1` within `CALL_CONFIRMATION_TIMEOUT_SECONDS` to acknowledge the reminder. Busy, no-answer, failed, canceled, voicemail, timeout, and any digit other than `1` cause the service to send `WHATSAPP_MISSED_CALL_MESSAGE` to `PERISKOPE_GROUP_ID` through Periskope.
 
 ## Setup
 
@@ -39,6 +39,7 @@ The Supabase service-role key must remain server-side. `phone_number` values mus
 
 - `GET /health` reports server and scheduler state.
 - `POST /api/twilio/call-status` receives signed Twilio answer and completion callbacks.
+- `POST /api/twilio/call-confirmation` receives signed Twilio keypad results.
 
 The scheduler defaults to `* * * * *` in `Asia/Kolkata`. Each tick picks up only meetings starting during that minute. A meeting starting at 10:00 is queued by the 10:00 tick, then processed once its `CALL_DELAY_MINUTES` threshold is reached at 10:08. Pending meetings and call deduplication are held in process memory, so deploy with one replica and avoid restarting the service during the delay window.
 

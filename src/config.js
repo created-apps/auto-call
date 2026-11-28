@@ -49,6 +49,11 @@ function loadConfig(env = process.env) {
     upcomingMentorEmails: emailSetEnv(env, "UPCOMING_MENTOR_EMAILS"),
     callDedupeMinutes: numberEnv(env, "CALL_DEDUPE_MINUTES", 180),
     callContextTtlMinutes: numberEnv(env, "CALL_CONTEXT_TTL_MINUTES", 1440),
+    callConfirmationTimeoutSeconds: numberEnv(
+      env,
+      "CALL_CONFIRMATION_TIMEOUT_SECONDS",
+      7
+    ),
     requestTimeoutMs: numberEnv(env, "REQUEST_TIMEOUT_MS", 10_000),
     publicBaseUrl: requireEnv(env, "PUBLIC_BASE_URL").replace(/\/$/, ""),
     googleCalendarId: requireEnv(env, "GOOGLE_CALENDAR_ID"),
@@ -74,6 +79,11 @@ function loadConfig(env = process.env) {
       env,
       "UPCOMING_CALL_MESSAGE",
       "Hello {mentor}. This is a reminder that your class, {class}, starts in {minutes} minutes."
+    ),
+    callConfirmationPrompt: textEnv(
+      env,
+      "CALL_CONFIRMATION_PROMPT",
+      "Press 1 to acknowledge this reminder."
     ),
     periskopeApiUrl:
       optionalEnv(env, "PERISKOPE_API_URL") ||
