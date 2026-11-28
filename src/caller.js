@@ -6,23 +6,36 @@ function assertE164(phoneNumber) {
   }
 }
 
-function createCaller({ accountSid, authToken, from, message }) {
+function createCaller({ accountSid, authToken, from, message, publicBaseUrl }) {
   const client = twilio(accountSid, authToken);
 
   return {
-    async call(phoneNumber) {
+    async call(phoneNumber, options = {}) {
       assertE164(phoneNumber);
 
       const response = new twilio.twiml.VoiceResponse();
       response.pause({ length: 2 });
-      response.say({ voice: "alice", language: "en-US" }, message);
+      response.say(
+        { voice: "alice", language: "en-US" },
+        options.message || message
+      );
       response.pause({ length: 1 });
 
-      const call = await client.calls.create({
+      const callOptions = {
         to: phoneNumber,
         from,
         twiml: response.toString()
-      });
+      };
+
+      if (options.contextId) {
+        const statusCallback = new URL("/api/twilio/call-status", publicBaseUrl);
+        statusCallback.searchParams.set("context", options.contextId);
+        callOptions.statusCallback = statusCallback.toString();
+        callOptions.statusCallbackMethod = "POST";
+        callOptions.statusCallbackEvent = ["answered", "completed"];
+      }
+
+      const call = await client.calls.create(callOptions);
 
       return { sid: call.sid, status: call.status };
     }

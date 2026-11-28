@@ -2,12 +2,16 @@ require("dotenv").config({ quiet: true });
 
 const express = require("express");
 const cron = require("node-cron");
+const twilio = require("twilio");
 const { loadConfig } = require("./config");
 const { createCalendarClient } = require("./calendar");
 const { createMeetParticipantsClient } = require("./meet-participants");
 const { createUsersRepository } = require("./users");
 const { createCaller } = require("./caller");
 const { MeetingDeduper, createMeetingCheckJob } = require("./job");
+const { createUpcomingMeetingJob } = require("./upcoming-job");
+const { createPeriskopeClient } = require("./periskope");
+const { createCallStatusService } = require("./call-status");
 
 function createLogger() {
   function write(level, message, metadata = {}) {
@@ -40,31 +44,78 @@ function buildService(config) {
     serviceRoleKey: config.supabaseServiceRoleKey,
     table: config.supabaseUsersTable
   });
+  const periskope = createPeriskopeClient({
+    apiUrl: config.periskopeApiUrl,
+    apiKey: config.periskopeApiKey,
+    phone: config.periskopePhone,
+    groupId: config.periskopeGroupId,
+    timeoutMs: config.requestTimeoutMs
+  });
+  const callStatus = createCallStatusService({
+    periskope,
+    whatsappMessageTemplate: config.whatsappMissedCallMessage,
+    timeZone: config.cronTimezone,
+    contextTtlMs: config.callContextTtlMinutes * 60_000,
+    logger
+  });
   const caller = createCaller({
     accountSid: config.twilioAccountSid,
     authToken: config.twilioAuthToken,
     from: config.twilioPhoneNumber,
-    message: config.callMessage
+    message: config.callMessage,
+    publicBaseUrl: config.publicBaseUrl
   });
-  const deduper = new MeetingDeduper(config.callDedupeMinutes * 60_000);
+  const dedupeTtlMs = config.callDedupeMinutes * 60_000;
   const checkMeetings = createMeetingCheckJob({
     calendar,
     participantClient,
     users,
     caller,
-    deduper,
+    deduper: new MeetingDeduper(dedupeTtlMs),
     callDelayMinutes: config.callDelayMinutes,
     logger
   });
+  const checkUpcomingMeetings = createUpcomingMeetingJob({
+    calendar,
+    participantClient,
+    users,
+    caller,
+    callStatus,
+    deduper: new MeetingDeduper(dedupeTtlMs),
+    minutesAhead: config.upcomingCallMinutes,
+    allowedMentorEmails: config.upcomingMentorEmails,
+    callMessageTemplate: config.upcomingCallMessage,
+    logger
+  });
 
-  return { logger, checkMeetings };
+  return { logger, checkMeetings, checkUpcomingMeetings, callStatus };
 }
 
-function createApp(state) {
+function createApp(state, { config, callStatus, logger, validateRequest = twilio.validateRequest }) {
   const app = express();
   app.disable("x-powered-by");
+  app.use(express.urlencoded({ extended: false }));
   app.get("/health", (_request, response) => {
     response.json({ status: "ok", scheduler: state });
+  });
+  app.post("/api/twilio/call-status", async (request, response) => {
+    const signature = request.get("X-Twilio-Signature") || "";
+    const webhookUrl = new URL(request.originalUrl, config.publicBaseUrl).toString();
+    if (!validateRequest(config.twilioAuthToken, signature, webhookUrl, request.body)) {
+      return response.status(403).json({ error: "Invalid Twilio signature" });
+    }
+
+    try {
+      await callStatus.handleStatus({
+        contextId: request.query.context,
+        callSid: request.body.CallSid,
+        status: request.body.CallStatus
+      });
+      return response.sendStatus(204);
+    } catch (error) {
+      logger.error("Twilio call-status webhook failed", { error: error.message });
+      return response.status(500).json({ error: "Call-status processing failed" });
+    }
   });
   return app;
 }
@@ -75,7 +126,8 @@ function start() {
     throw new Error(`Invalid CRON_SCHEDULE: ${config.cronSchedule}`);
   }
 
-  const { logger, checkMeetings } = buildService(config);
+  const { logger, checkMeetings, checkUpcomingMeetings, callStatus } =
+    buildService(config);
   const state = {
     running: false,
     lastRunAt: null,
@@ -83,7 +135,7 @@ function start() {
     lastSummary: null,
     lastError: null
   };
-  const app = createApp(state);
+  const app = createApp(state, { config, callStatus, logger });
 
   async function runJob() {
     if (state.running) {
@@ -94,7 +146,11 @@ function start() {
     state.lastRunAt = new Date().toISOString();
     state.lastError = null;
     try {
-      state.lastSummary = await checkMeetings();
+      const [postStart, upcoming] = await Promise.all([
+        checkMeetings(),
+        checkUpcomingMeetings()
+      ]);
+      state.lastSummary = { postStart, upcoming };
       logger.info("Meeting check completed", state.lastSummary);
     } catch (error) {
       state.lastError = error.message;
